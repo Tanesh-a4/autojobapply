@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const savedScheme = localStorage.getItem("color-scheme");
+      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const resolved = (savedScheme === "light" || savedScheme === "dark") ? savedScheme : (prefersDark ? "dark" : "light");
+      document.documentElement.dataset.theme = resolved;
+      document.querySelector('meta[name="color-scheme"]').content = (savedScheme === "light" || savedScheme === "dark") ? savedScheme : "light dark";
+    } catch (_) {}
+  </script>
+  <title>AutoJobApply — Autonomous LaTeX Career Platform</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a href="#main-heading" class="skip-link visually-hidden">Skip to main content</a>
+
+  <!-- AUTHENTICATION GATE (shown when signed out) -->
+  <section id="auth-screen" class="auth-screen" aria-label="Sign in or create an account">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 2L3 7l9 5 9-5-9-5z"/>
+            <path d="M3 12l9 5 9-5"/>
+            <path d="M3 17l9 5 9-5"/>
+          </svg>
+        </span>
+        <div>
+          <span class="brand-name">AutoJobApply</span>
+          <span class="brand-version">Autonomous LaTeX Career Platform</span>
+        </div>
+      </div>
+
+      <h1 id="auth-heading">Sign in to your job workspace</h1>
+      <p class="muted small">Each account gets an isolated LaTeX studio, encrypted credentials vault, monitored job platforms, and approval queue.</p>
+
+      <div class="segmented auth-switch" role="group" aria-label="Authentication mode">
+        <button type="button" class="seg-btn" id="btn-show-login" aria-pressed="true">Sign in</button>
+        <button type="button" class="seg-btn" id="btn-show-register" aria-pressed="false">Create account</button>
+      </div>
+
+      <div id="auth-error" class="auth-error" role="alert" hidden></div>
+
+      <!-- SIGN IN FORM -->
+      <form id="login-form" method="post" action="/api/auth/login" novalidate>
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input type="email" id="login-email" name="email" autocomplete="username" spellcheck="false" enterkeyhint="next" required>
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <div class="password-row">
+            <input type="password" id="login-password" name="password" autocomplete="current-password" enterkeyhint="done" required>
+            <button type="button" class="btn btn-secondary btn-sm" data-toggle-pw="login-password" aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary auth-submit" id="btn-login-submit">Sign in</button>
+      </form>
+
+      <!-- CREATE ACCOUNT FORM -->
+      <form id="register-form" method="post" action="/api/auth/register" hidden novalidate>
+        <div class="field">
+          <label for="reg-name">Full name</label>
+          <input type="text" id="reg-name" name="full_name" autocomplete="name" enterkeyhint="next" required>
+        </div>
+        <div class="field">
+          <label for="reg-email">Email</label>
+          <input type="email" id="reg-email" name="email" autocomplete="username" spellcheck="false" enterkeyhint="next" required>
+        </div>
+        <div class="field">
+          <label for="reg-password">Password (minimum 8 characters)</label>
+          <div class="password-row">
+            <input type="password" id="reg-password" name="new_password" autocomplete="new-password" minlength="8" enterkeyhint="done" required>
+            <button type="button" class="btn btn-secondary btn-sm" data-toggle-pw="reg-password" aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary auth-submit" id="btn-register-submit">Create account</button>
+      </form>
+    </div>
+  </section>
+
+  <div class="app-shell" id="app-shell" hidden>
+    <!-- Persistent Desktop Sidebar -->
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 2L3 7l9 5 9-5-9-5z"/>
+            <path d="M3 12l9 5 9-5"/>
+            <path d="M3 17l9 5 9-5"/>
+          </svg>
+        </span>
+        <div>
+          <span class="brand-name">AutoJobApply</span>
+          <span class="brand-version">v2.0 Platform</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Primary">
+        <button type="button" class="nav-item" data-view="approval" aria-current="page">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+          </svg>
+          <span>Approval Queue</span>
+          <span class="nav-badge" id="nav-badge-approval">0</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="pipeline">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="6" height="18" rx="1"/><rect x="10" y="3" width="6" height="12" rx="1"/><rect x="17" y="3" width="4" height="15" rx="1"/>
+          </svg>
+          <span>Pipeline &amp; Tracker</span>
+          <span class="nav-badge" id="nav-badge-total">0</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="discover">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <span>Job Discovery</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="sources">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+          </svg>
+          <span>Platforms &amp; Monitor</span>
+          <span class="nav-badge" id="nav-badge-sources">0</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="latex">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>
+          </svg>
+          <span>LaTeX Studio</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="autopilot">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+          </svg>
+          <span>Auto-Pilot &amp; Logs</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="connections">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+          <span>Credentials &amp; Setup</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="account-box">
+          <div>
+            <strong id="user-display-name" class="small">Candidate</strong>
+            <div id="user-display-email" class="small muted"></div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-logout">Sign out</button>
+        </div>
+        <div class="system-readiness">
+          <div class="readiness-row"><span class="dot" id="dot-vault"></span><span id="foot-vault">Vault: checking</span></div>
+          <div class="readiness-row"><span class="dot" id="dot-llm"></span><span id="foot-llm">AI: Rule-based</span></div>
+          <div class="readiness-row"><span class="dot" id="dot-pw"></span><span id="foot-pw">Browser: checking</span></div>
+          <div class="readiness-row"><span class="dot" id="dot-tex"></span><span id="foot-tex">LaTeX: checking</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Mobile Navigation Drawer (<dialog> per navigation-drawer guide) -->
+    <dialog class="mobile-drawer" id="mobile-drawer" closedby="any" aria-label="Mobile navigation">
+      <div class="drawer-inner">
+        <div class="drawer-head">
+          <span class="brand-name">AutoJobApply</span>
+          <button type="button" class="btn btn-ghost" id="btn-close-drawer" aria-label="Close navigation" autofocus>Close</button>
+        </div>
+        <nav class="sidebar-nav" id="mobile-nav-clone" aria-label="Mobile sections"></nav>
+      </div>
+    </dialog>
+
+    <!-- Main Content Column -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="btn btn-ghost mobile-menu-btn" id="btn-open-drawer" aria-label="Open navigation menu" aria-controls="mobile-drawer" aria-expanded="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <div class="global-search-wrap">
+            <label for="global-filter" class="visually-hidden">Filter jobs across workspace</label>
+            <input type="search" id="global-filter" class="global-search" placeholder="Filter roles, companies, skills… (Press /)" autocorrect="off" autocapitalize="none" spellcheck="false">
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="btn btn-ghost kbd-trigger" id="btn-cmd-palette" title="Command Palette">
+            <span>Commands</span>
+            <kbd>Ctrl+K</kbd>
+          </button>
+          <button type="button" class="autopilot-pill" id="btn-run-autopilot-top">
+            <span class="pulse-dot" id="autopilot-dot"></span>
+            <span id="autopilot-pill-text">Run Auto-Pilot</span>
+          </button>
+          <button type="button" class="btn btn-primary" id="btn-quick-import">+ Import Job URL</button>
+        </div>
+      </header>
+
+      <main id="main-content" class="main-area">
+        <div class="page-head">
+          <div>
+            <h1 id="main-heading" tabindex="-1">Approval Queue</h1>
+            <p class="subtitle" id="main-subtitle">Review pre-filled applications, tailored LaTeX resumes, and screenshots before giving your final Yes.</p>
+          </div>
+          <div class="kpi-strip" aria-label="Pipeline metrics">
+            <div class="kpi-item">
+              <span class="kpi-label">Awaiting Yes</span>
+              <strong class="kpi-num tabular accent-text" id="kpi-pending">0</strong>
+            </div>
+            <div class="kpi-item">
+              <span class="kpi-label">Discovered</span>
+              <strong class="kpi-num tabular" id="kpi-discovered">0</strong>
+            </div>
+            <div class="kpi-item">
+              <span class="kpi-label">Submitted</span>
+              <strong class="kpi-num tabular success-text" id="kpi-submitted">0</strong>
+            </div>
+            <div class="kpi-item">
+              <span class="kpi-label">Interviews / Offers</span>
+              <strong class="kpi-num tabular warn-text" id="kpi-interviews">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 1: APPROVAL QUEUE -->
+        <section class="view-section" id="view-approval" aria-label="Approval Queue">
+          <div id="ai-connect-banner" class="banner-card" hidden>
+            <div>
+              <strong>Unlock Full AI Personalization per Job</strong>
+              <p class="muted small">Connect OpenAI, Gemini, Claude, or local Ollama so AI rewrites your LaTeX Summary &amp; experience framing, cover letter, and custom screening answers uniquely for every role.</p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-banner-connect-ai">Connect AI Key</button>
+          </div>
+
+          <div class="toolbar">
+            <div class="inline-actions">
+              <label for="approval-filter" class="visually-hidden">Queue filter</label>
+              <select id="approval-filter">
+                <option value="actionable">Pending Approval &amp; Needs Action</option>
+                <option value="approved">Approved / Manual Handoff</option>
+                <option value="submitted">Submitted</option>
+                <option value="rejected">Skipped / Rejected</option>
+                <option value="all">All Prepared</option>
+              </select>
+            </div>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-secondary" id="btn-goto-discover-from-queue">Search &amp; Auto-Fill More</button>
+            </div>
+          </div>
+
+          <div id="approval-empty" class="empty-card" hidden>
+            <h2>Nothing waiting in your Approval Queue</h2>
+            <p class="muted">Run <strong>Auto-Pilot</strong> or search boards in <strong>Job Discovery</strong> to automatically tailor your LaTeX resume and pre-fill application forms.</p>
+            <div class="inline-actions center-actions">
+              <button type="button" class="btn btn-primary" id="btn-empty-autopilot">Run Auto-Pilot Now</button>
+              <button type="button" class="btn btn-secondary" id="btn-empty-discover">Open Job Discovery</button>
+            </div>
+          </div>
+
+          <div id="approval-cards" class="approval-grid"></div>
+        </section>
+
+        <!-- VIEW 2: PIPELINE & TRACKER (KANBAN + SORTABLE TABLE) -->
+        <section class="view-section" id="view-pipeline" aria-label="Pipeline and Tracker" hidden>
+          <div class="toolbar">
+            <div class="segmented" role="group" aria-label="Pipeline display mode">
+              <button type="button" class="seg-btn" id="btn-mode-table" aria-pressed="true">Table View</button>
+              <button type="button" class="seg-btn" id="btn-mode-kanban" aria-pressed="false">Kanban Board</button>
+            </div>
+            <div class="inline-actions">
+              <label for="stage-filter" class="visually-hidden">Filter stage</label>
+              <select id="stage-filter">
+                <option value="all">All Stages</option>
+                <option value="discovered">Discovered</option>
+                <option value="filled_pending_approval">Pending Approval</option>
+                <option value="submitted">Submitted</option>
+                <option value="interviewing">Interviewing</option>
+                <option value="offer">Offer</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Sortable Table (per sortable-table & responsive-table guides) -->
+          <div id="pipeline-table-wrap" tabindex="0" role="region" aria-labelledby="pipeline-caption" class="table-wrapper">
+            <div id="sort-status" class="visually-hidden" role="status"></div>
+            <table id="pipeline-table">
+              <caption id="pipeline-caption" class="visually-hidden">Job application pipeline sorted by column</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-type="text"><button type="button" commandfor="pipeline-table" command="--sort" aria-description="Sortable">Role &amp; Company</button></th>
+                  <th scope="col" class="num-col" data-type="number" aria-sort="descending"><button type="button" commandfor="pipeline-table" command="--sort" aria-description="Sortable">Match</button></th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="pipeline-table" command="--sort" aria-description="Sortable">Location</button></th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="pipeline-table" command="--sort" aria-description="Sortable">ATS / Source</button></th>
+                  <th scope="col" data-type="text"><button type="button" commandfor="pipeline-table" command="--sort" aria-description="Sortable">Stage</button></th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="pipeline-tbody"></tbody>
+            </table>
+          </div>
+
+          <!-- Kanban View -->
+          <div id="pipeline-kanban" class="kanban-board" hidden></div>
+        </section>
+
+        <!-- VIEW 3: JOB DISCOVERY -->
+        <section class="view-section" id="view-discover" aria-label="Job Discovery" hidden>
+          <div class="surface-card">
+            <search>
+              <form id="discover-form" class="search-row" novalidate>
+                <div class="field grow">
+                  <label for="search-query">Search Across All Connected Boards &amp; ATS Companies</label>
+                  <input type="search" id="search-query" name="query" value="Python Engineer" placeholder="e.g. Backend Engineer, AI Engineer, React, DevOps" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+                </div>
+                <div class="field">
+                  <label for="search-limit">Per Source</label>
+                  <select id="search-limit" name="max_per_source">
+                    <option value="6">6 jobs</option>
+                    <option value="10" selected>10 jobs</option>
+                    <option value="20">20 jobs</option>
+                  </select>
+                </div>
+                <div class="field align-end">
+                  <button type="submit" class="btn btn-primary" id="btn-discover">Search All Websites</button>
+                </div>
+                <div class="field align-end">
+                  <button type="button" class="btn btn-secondary" id="btn-batch-prepare">Auto-Fill Top 5 Matches</button>
+                </div>
+              </form>
+            </search>
+            <div id="source-stats" class="source-stats" aria-live="polite"></div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="discover-caption" class="table-wrapper">
+            <table id="discover-table">
+              <caption id="discover-caption" class="visually-hidden">Discovered jobs matching your LaTeX resume</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Role &amp; Company</th>
+                  <th scope="col" class="num-col">Match</th>
+                  <th scope="col">Skills Alignment</th>
+                  <th scope="col">Source / ATS</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="discover-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- VIEW 4: LATEX STUDIO -->
+        <section class="view-section" id="view-latex" aria-label="LaTeX Studio" hidden>
+          <div class="toolbar">
+            <p class="muted">Edit or upload your master <code>.tex</code> resume. Every job variant tailors skill ordering and cover notes without fabricating experience.</p>
+            <div class="inline-actions">
+              <label class="btn btn-secondary" for="tex-file-upload">
+                Upload <code>.tex</code>
+                <input type="file" id="tex-file-upload" accept=".tex,.txt" class="visually-hidden">
+              </label>
+              <button type="button" class="btn btn-secondary" id="btn-load-sample">Load Template</button>
+              <a href="/api/resume/print" target="_blank" rel="noopener" class="btn btn-secondary">Print / PDF View</a>
+            </div>
+          </div>
+
+          <div class="studio-grid">
+            <form id="resume-form" class="surface-card" novalidate>
+              <div class="field">
+                <label for="resume-label">Resume Label</label>
+                <input type="text" id="resume-label" name="label" required>
+              </div>
+              <div class="field">
+                <label for="resume-tex">Master LaTeX Source (<code>.tex</code>)</label>
+                <textarea id="resume-tex" name="raw_tex" rows="24" class="mono-area" spellcheck="false" required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary" id="btn-save-resume">Save, Parse &amp; Re-Score All Jobs</button>
+            </form>
+
+            <div class="studio-right">
+              <div class="surface-card">
+                <h2>Parsed Resume Intelligence</h2>
+                <div id="parsed-resume-box"></div>
+              </div>
+              <div class="surface-card">
+                <h2>Live ATS Print Preview</h2>
+                <iframe id="resume-preview-frame" title="Rendered HTML preview of master LaTeX resume" src="/api/resume/print" class="resume-iframe"></iframe>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: AUTO-PILOT & LOGS -->
+        <section class="view-section" id="view-autopilot" aria-label="Auto-Pilot and Logs" hidden>
+          <div class="settings-2col">
+            <form id="autopilot-form" class="surface-card" novalidate>
+              <h2>Autonomous Auto-Pilot Engine</h2>
+              <p class="muted small">Runs in the background while the platform is online: searches enabled sites on schedule, scores against your LaTeX resume, and pre-fills packets for your review.</p>
+
+              <fieldset class="settings-group">
+                <legend>Schedule &amp; Thresholds</legend>
+                <div class="checkbox-row">
+                  <input type="checkbox" id="ap-enabled" name="autopilot_enabled">
+                  <label for="ap-enabled">Enable scheduled background Auto-Pilot</label>
+                </div>
+
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="ap-interval">Run interval (minutes)</label>
+                    <input type="text" id="ap-interval" name="autopilot_interval_minutes" inputmode="numeric" value="60" aria-describedby="ap-interval-hint">
+                    <span id="ap-interval-hint" class="field-hint">Minimum 5 minutes.</span>
+                  </div>
+                  <div class="field">
+                    <label for="ap-min-score">Minimum match score (%)</label>
+                    <input type="text" id="ap-min-score" name="min_match_score" inputmode="numeric" value="40">
+                  </div>
+                  <div class="field">
+                    <label for="ap-max-prep">Max applications pre-filled per run</label>
+                    <input type="text" id="ap-max-prep" name="autopilot_max_prepare" inputmode="numeric" value="5">
+                  </div>
+                  <div class="field" id="ap-thresh-field">
+                    <label for="ap-auto-thresh">Auto-submit threshold (%)</label>
+                    <input type="text" id="ap-auto-thresh" name="autopilot_auto_submit_threshold" inputmode="numeric" value="92" aria-describedby="ap-thresh-hint">
+                    <span id="ap-thresh-hint" class="field-hint">Active only when auto-submit is enabled.</span>
+                  </div>
+                </div>
+
+                <div class="checkbox-row">
+                  <input type="checkbox" id="ap-auto-submit" name="autopilot_auto_submit">
+                  <label for="ap-auto-submit">Auto-submit matches above threshold (leave unchecked to always stage for your Yes)</label>
+                </div>
+              </fieldset>
+
+              <fieldset class="settings-group">
+                <legend>Email Alerts (Optional SMTP)</legend>
+                <div class="checkbox-row">
+                  <input type="checkbox" id="smtp-enabled" name="smtp_enabled">
+                  <label for="smtp-enabled">Email me when new applications are pre-filled</label>
+                </div>
+                <div id="smtp-fields-group">
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="smtp-host">SMTP host</label>
+                      <input type="text" id="smtp-host" name="smtp_host" placeholder="smtp.gmail.com" autocorrect="off" autocapitalize="none" spellcheck="false">
+                    </div>
+                    <div class="field">
+                      <label for="smtp-port">SMTP port</label>
+                      <input type="text" id="smtp-port" name="smtp_port" inputmode="numeric" value="587">
+                    </div>
+                    <div class="field">
+                      <label for="smtp-user">SMTP username / email</label>
+                      <input type="email" id="smtp-user" name="smtp_username" autocorrect="off" autocapitalize="none" spellcheck="false">
+                    </div>
+                    <div class="field">
+                      <label for="smtp-pass">App password (encrypted)</label>
+                      <div class="password-row">
+                        <input type="password" id="smtp-pass" name="smtp_password" autocomplete="off">
+                        <button type="button" class="btn btn-secondary btn-sm" data-toggle-pw="smtp-pass" aria-pressed="false" aria-label="Show SMTP password">Show</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="smtp-to">Send alerts to</label>
+                    <input type="email" id="smtp-to" name="notify_email" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" class="btn btn-secondary" id="btn-test-smtp">Send test email</button>
+                    <span class="status-inline muted small" id="smtp-test-result" role="status"></span>
+                  </div>
+                </div>
+              </fieldset>
+
+              <div class="settings-actions">
+                <button type="submit" class="btn btn-primary" id="btn-save-autopilot">Save Auto-Pilot settings</button>
+                <button type="button" class="btn btn-secondary" id="btn-run-autopilot-now">Run Auto-Pilot</button>
+                <span class="status-inline muted small" id="autopilot-status" role="status"></span>
+              </div>
+            </form>
+
+            <div class="surface-card">
+              <h2>Auto-Pilot Run History &amp; Audit Log</h2>
+              <p class="muted small" id="ap-status-note">Status: idle</p>
+              <div id="autopilot-runs-list" class="runs-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: PLATFORMS & MONITOR -->
+        <section class="view-section" id="view-sources" aria-label="Job Platforms and Health Monitor" hidden>
+          <div class="toolbar">
+            <div class="inline-actions">
+              <span class="chip good" id="src-kpi-healthy">Healthy: 0</span>
+              <span class="chip gap" id="src-kpi-degraded">Degraded: 0</span>
+              <span class="chip" id="src-kpi-down">Down: 0</span>
+              <span class="chip" id="src-kpi-pulled">Jobs Pulled: 0</span>
+            </div>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-primary" id="btn-monitor-all">Check All Platforms Now</button>
+            </div>
+          </div>
+
+          <form id="add-source-form" class="surface-card" novalidate>
+            <h2>Add Custom Job Website, RSS Feed, or Career Portal</h2>
+            <div class="search-row">
+              <div class="field">
+                <label for="new-src-name">Platform Name</label>
+                <input type="text" id="new-src-name" placeholder="e.g. YC Work at a Startup" required>
+              </div>
+              <div class="field grow">
+                <label for="new-src-url">Website URL</label>
+                <input type="url" id="new-src-url" placeholder="https://www.workatastartup.com" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+              </div>
+              <div class="field">
+                <label for="new-src-adapter">Integration Type</label>
+                <select id="new-src-adapter">
+                  <option value="rss">RSS / Atom Feed</option>
+                  <option value="playwright_portal">Browser Portal (Playwright)</option>
+                </select>
+              </div>
+              <div class="field grow">
+                <label for="new-src-feed">RSS / Feed URL (if RSS)</label>
+                <input type="url" id="new-src-feed" placeholder="https://example.com/jobs.rss" autocorrect="off" autocapitalize="none" spellcheck="false">
+              </div>
+              <div class="field align-end">
+                <button type="submit" class="btn btn-secondary">Add Platform</button>
+              </div>
+            </div>
+          </form>
+
+          <div tabindex="0" role="region" aria-labelledby="sources-caption" class="table-wrapper">
+            <table id="sources-table">
+              <caption id="sources-caption" class="visually-hidden">Monitored job websites and health telemetry</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Platform &amp; Website</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Enabled</th>
+                  <th scope="col">Health Status</th>
+                  <th scope="col" class="num-col">Latency</th>
+                  <th scope="col" class="num-col">Pulled (Last / Total)</th>
+                  <th scope="col">Diagnostics</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="sources-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="surface-card">
+            <h2>Live Platform Check Telemetry</h2>
+            <div id="source-logs-list" class="runs-list"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 7: CREDENTIALS & SETUP -->
+        <section class="view-section" id="view-connections" aria-label="Credentials and Setup" hidden>
+          <div class="tablist settings-tabs" role="tablist" aria-label="Settings categories">
+            <button type="button" role="tab" id="stab-profile" aria-selected="true" tabindex="0" data-spanel="spanel-profile">Profile &amp; Eligibility</button>
+            <button type="button" role="tab" id="stab-ai" aria-selected="false" tabindex="-1" data-spanel="spanel-ai">AI, Compiler &amp; Theme</button>
+            <button type="button" role="tab" id="stab-vault" aria-selected="false" tabindex="-1" data-spanel="spanel-vault">Portal Logins &amp; Vault</button>
+            <button type="button" role="tab" id="stab-boards" aria-selected="false" tabindex="-1" data-spanel="spanel-boards">Job Boards &amp; Slugs</button>
+          </div>
+
+          <!-- SETTINGS PANEL 1: PROFILE & ELIGIBILITY -->
+          <div role="tabpanel" id="spanel-profile" aria-labelledby="stab-profile" tabindex="0">
+            <div class="settings-panel-inner">
+              <form id="profile-form" class="surface-card settings-single-col" novalidate>
+                <div class="panel-title-row">
+                  <div>
+                    <h2>Applicant Profile &amp; Screening Defaults</h2>
+                    <p class="muted small">Used to auto-fill ATS forms and score job matches against your LaTeX resume.</p>
+                  </div>
+                  <span class="status-inline muted small" id="profile-save-status" role="status"></span>
+                </div>
+
+                <fieldset class="settings-group">
+                  <legend>Contact &amp; Links</legend>
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="prof-name">Full name <span aria-hidden="true">*</span></label>
+                      <input type="text" id="prof-name" autocomplete="name" required>
+                    </div>
+                    <div class="field">
+                      <label for="prof-email">Email <span aria-hidden="true">*</span></label>
+                      <input type="email" id="prof-email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+                    </div>
+                    <div class="field"><label for="prof-phone">Phone</label><input type="tel" id="prof-phone" autocomplete="tel"></div>
+                    <div class="field"><label for="prof-location">Location</label><input type="text" id="prof-location" autocomplete="street-address" placeholder="e.g. San Francisco, CA or Remote"></div>
+                    <div class="field"><label for="prof-linkedin">LinkedIn URL</label><input type="url" id="prof-linkedin" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="https://linkedin.com/in/..."></div>
+                    <div class="field"><label for="prof-github">GitHub URL</label><input type="url" id="prof-github" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="https://github.com/..."></div>
+                    <div class="field"><label for="prof-portfolio">Portfolio / Personal URL</label><input type="url" id="prof-portfolio" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false"></div>
+                  </div>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend>Work Eligibility &amp; Compensation</legend>
+                  <div class="form-grid-2">
+                    <div class="field"><label for="prof-years">Years of experience</label><input type="text" id="prof-years" inputmode="numeric" placeholder="e.g. 4"></div>
+                    <div class="field"><label for="prof-auth">Work authorization</label><input type="text" id="prof-auth" placeholder="e.g. Authorized to work in the US"></div>
+                    <div class="field">
+                      <label for="prof-sponsor">Requires visa sponsorship?</label>
+                      <select id="prof-sponsor"><option value="No">No</option><option value="Yes">Yes</option></select>
+                    </div>
+                    <div class="field"><label for="prof-salary">Salary expectation</label><input type="text" id="prof-salary" placeholder="e.g. $140,000 - $175,000"></div>
+                    <div class="field"><label for="prof-notice">Notice period / earliest start</label><input type="text" id="prof-notice" placeholder="e.g. 2 weeks"></div>
+                  </div>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend>Job Targeting &amp; Default Screening Answer</legend>
+                  <div class="field"><label for="prof-roles">Target roles (comma-separated)</label><input type="text" id="prof-roles"></div>
+                  <div class="form-grid-2">
+                    <div class="field"><label for="prof-pref-loc">Preferred locations</label><input type="text" id="prof-pref-loc"></div>
+                    <div class="field"><label for="prof-excluded">Excluded title keywords</label><input type="text" id="prof-excluded"></div>
+                  </div>
+                  <div class="checkbox-row"><input type="checkbox" id="prof-remote-only"><label for="prof-remote-only">Prefer remote-only roles</label></div>
+                  <div class="field"><label for="prof-why">Default "Why this company / role?" fallback</label><textarea id="prof-why" rows="3"></textarea></div>
+                </fieldset>
+
+                <div class="settings-actions">
+                  <button type="submit" class="btn btn-primary" id="btn-save-profile">Save profile &amp; re-score jobs</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- SETTINGS PANEL 2: AI, COMPILER & THEME -->
+          <div role="tabpanel" id="spanel-ai" aria-labelledby="stab-ai" hidden="until-found">
+            <div class="settings-panel-inner">
+              <form id="connections-form" class="surface-card settings-single-col" novalidate>
+                <div class="panel-title-row">
+                  <div>
+                    <h2>AI Personalization, Compiler &amp; Appearance</h2>
+                    <p class="muted small">Connect your own AI key for full per-job tailoring, configure LaTeX/Playwright, and set your theme.</p>
+                  </div>
+                  <span class="status-inline muted small" id="connections-save-status" role="status"></span>
+                </div>
+
+                <fieldset class="settings-group">
+                  <legend>AI Provider (Optional — Rule-Based Fallback Built In)</legend>
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="conn-provider">Provider</label>
+                      <select id="conn-provider">
+                        <option value="none">None (Built-in Rule &amp; Template Engine)</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="gemini">Google Gemini</option>
+                        <option value="anthropic">Anthropic Claude</option>
+                        <option value="ollama">Local Ollama</option>
+                        <option value="openai_compatible">OpenAI-Compatible (OpenRouter / Groq)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="conn-model">Model name</label>
+                      <input type="text" id="conn-model" placeholder="e.g. gpt-4o-mini or gemini-2.5-flash" autocorrect="off" autocapitalize="none" spellcheck="false">
+                    </div>
+                    <div class="field">
+                      <label for="conn-key">API key (encrypted at rest)</label>
+                      <div class="password-row">
+                        <input type="password" id="conn-key" autocomplete="off" placeholder="sk-... or AIza...">
+                        <button type="button" class="btn btn-secondary btn-sm" data-toggle-pw="conn-key" aria-pressed="false" aria-label="Show API key">Show</button>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="conn-base">Custom base URL (optional)</label>
+                      <input type="url" id="conn-base" placeholder="http://localhost:11434" autocorrect="off" autocapitalize="none" spellcheck="false">
+                    </div>
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" class="btn btn-secondary" id="btn-test-llm">Test AI connection</button>
+                    <span class="status-inline muted small" id="llm-test-result" role="status"></span>
+                  </div>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend>LaTeX Compiler &amp; Browser Automation</legend>
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="conn-latex">LaTeX PDF compiler</label>
+                      <select id="conn-latex">
+                        <option value="auto">Auto-detect (pdflatex / xelatex / tectonic)</option>
+                        <option value="pdflatex">pdflatex</option>
+                        <option value="xelatex">xelatex</option>
+                        <option value="tectonic">tectonic</option>
+                        <option value="custom">Custom executable path</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="conn-browser">Playwright browser mode</label>
+                      <select id="conn-browser">
+                        <option value="headless">Headless pre-fill + screenshot</option>
+                        <option value="visible">Visible window (for login / CAPTCHA)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field" id="conn-latex-path-field">
+                    <label for="conn-latex-path">Custom compiler path</label>
+                    <input type="text" id="conn-latex-path" placeholder="C:\texlive\2025\bin\windows\pdflatex.exe" aria-describedby="latex-path-hint">
+                    <span id="latex-path-hint" class="field-hint">Used only when Custom executable path is selected.</span>
+                  </div>
+                  <div class="checkbox-row"><input type="checkbox" id="conn-persistent"><label for="conn-persistent">Reuse persistent authenticated browser profile</label></div>
+                  <div class="checkbox-row"><input type="checkbox" id="conn-autoshot"><label for="conn-autoshot">Capture pre-submission browser screenshot when Playwright is installed</label></div>
+                  <div class="inline-actions">
+                    <button type="button" class="btn btn-secondary" id="btn-test-latex">Check LaTeX compiler</button>
+                    <span class="status-inline muted small" id="latex-test-result" role="status"></span>
+                  </div>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend>Appearance</legend>
+                  <div class="radio-row" role="radiogroup" aria-label="Theme preference">
+                    <label class="radio-chip"><input type="radio" name="theme_choice" value="system"> <span id="theme-system-label">System</span></label>
+                    <label class="radio-chip"><input type="radio" name="theme_choice" value="light"> Light</label>
+                    <label class="radio-chip"><input type="radio" name="theme_choice" value="dark"> Dark</label>
+                  </div>
+                </fieldset>
+
+                <div class="settings-actions">
+                  <button type="submit" class="btn btn-primary" id="btn-save-connections">Save AI &amp; preferences</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- SETTINGS PANEL 3: PORTAL LOGINS & VAULT -->
+          <div role="tabpanel" id="spanel-vault" aria-labelledby="stab-vault" hidden="until-found">
+            <div class="settings-panel-inner">
+              <div class="surface-card settings-single-col">
+                <h2>Persistent Browser Session &amp; Credentials Vault</h2>
+                <p class="muted small">Sign in once using a persistent Chromium window to preserve site cookies, or store portal credentials encrypted locally via <span id="vault-backend-name">OS DPAPI</span>.</p>
+
+                <fieldset class="settings-group">
+                  <legend>Browser Cookie Session (Recommended for LinkedIn / Workday)</legend>
+                  <div class="browser-login-bar">
+                    <div class="field grow">
+                      <label for="login-session-url">Portal login URL</label>
+                      <input type="url" id="login-session-url" value="https://www.linkedin.com/login" autocorrect="off" autocapitalize="none" spellcheck="false">
+                    </div>
+                    <button type="button" class="btn btn-secondary" id="btn-launch-login">Launch login browser</button>
+                  </div>
+                  <span class="status-inline muted small" id="browser-login-status" role="status"></span>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend>Add or Update Encrypted Portal Login</legend>
+                  <form id="credential-form" novalidate>
+                    <div class="form-grid-2">
+                      <div class="field">
+                        <label for="cred-service">Site / service name <span aria-hidden="true">*</span></label>
+                        <input type="text" id="cred-service" placeholder="e.g. LinkedIn, Workday, Indeed" required>
+                      </div>
+                      <div class="field">
+                        <label for="cred-category">Category</label>
+                        <select id="cred-category">
+                          <option value="job_portal">Job Portal</option>
+                          <option value="ats_account">ATS Account (Workday/Greenhouse)</option>
+                          <option value="api_token">API / Integration Token</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="cred-user">Username / email</label>
+                        <input type="text" id="cred-user" autocorrect="off" autocapitalize="none" spellcheck="false">
+                      </div>
+                      <div class="field">
+                        <label for="cred-secret">Password / token (encrypted)</label>
+                        <div class="password-row">
+                          <input type="password" id="cred-secret" autocomplete="off">
+                          <button type="button" class="btn btn-secondary btn-sm" data-toggle-pw="cred-secret" aria-pressed="false" aria-label="Show credential secret">Show</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="form-grid-2">
+                      <div class="field">
+                        <label for="cred-url">Login URL</label>
+                        <input type="url" id="cred-url" placeholder="https://..." autocorrect="off" autocapitalize="none" spellcheck="false">
+                      </div>
+                      <div class="field align-end">
+                        <button type="submit" class="btn btn-primary" id="btn-save-credential">Save encrypted credential</button>
+                      </div>
+                    </div>
+                  </form>
+                  <div id="credentials-list" class="creds-list"></div>
+                </fieldset>
+              </div>
+            </div>
+          </div>
+
+          <!-- SETTINGS PANEL 4: JOB BOARDS & SLUGS -->
+          <div role="tabpanel" id="spanel-boards" aria-labelledby="stab-boards" hidden="until-found">
+            <div class="settings-panel-inner">
+              <form id="boards-form" class="surface-card settings-single-col" novalidate>
+                <div class="panel-title-row">
+                  <div>
+                    <h2>Connected Job Websites &amp; Company ATS Boards</h2>
+                    <p class="muted small">Choose which boards Auto-Pilot and Discovery scan, and list company URL slugs (for example <code>stripe</code> from <code>boards.greenhouse.io/stripe</code>).</p>
+                  </div>
+                </div>
+
+                <fieldset class="settings-group">
+                  <legend>Enabled Aggregators &amp; ATS Platforms</legend>
+                  <div class="checkbox-grid" id="sources-checkboxes">
+                    <div class="checkbox-row"><input type="checkbox" id="src-remotive" value="remotive"><label for="src-remotive">Remotive</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-himalayas" value="himalayas"><label for="src-himalayas">Himalayas</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-remoteok" value="remoteok"><label for="src-remoteok">RemoteOK</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-arbeitnow" value="arbeitnow"><label for="src-arbeitnow">Arbeitnow</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-jobicy" value="jobicy"><label for="src-jobicy">Jobicy</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-themuse" value="themuse"><label for="src-themuse">The Muse</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-hn" value="hn_jobs"><label for="src-hn">Hacker News Jobs</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-wwr" value="weworkremotely"><label for="src-wwr">WeWorkRemotely</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-hiringcafe" value="hiring_cafe"><label for="src-hiringcafe">Hiring.cafe</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-greenhouse" value="greenhouse"><label for="src-greenhouse">Greenhouse</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-lever" value="lever"><label for="src-lever">Lever</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-ashby" value="ashby"><label for="src-ashby">Ashby</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-sr" value="smartrecruiters"><label for="src-sr">SmartRecruiters</label></div>
+                    <div class="checkbox-row"><input type="checkbox" id="src-workable" value="workable"><label for="src-workable">Workable</label></div>
+                  </div>
+                </fieldset>
+
+                <fieldset class="settings-group">
+                  <legend>Target Company Slugs &amp; Custom Feeds</legend>
+                  <div class="form-grid-2">
+                    <div class="field"><label for="conn-gh">Greenhouse company slugs</label><input type="text" id="conn-gh" placeholder="stripe, vercel, anthropic"></div>
+                    <div class="field"><label for="conn-lever">Lever company slugs</label><input type="text" id="conn-lever" placeholder="netflix, palantir, mistral"></div>
+                    <div class="field"><label for="conn-ashby">Ashby company slugs</label><input type="text" id="conn-ashby" placeholder="openai, linear, ramp"></div>
+                    <div class="field"><label for="conn-sr">SmartRecruiters company slugs</label><input type="text" id="conn-sr" placeholder="Visa, Bosch"></div>
+                    <div class="field"><label for="conn-workable">Workable company slugs</label><input type="text" id="conn-workable" placeholder="company-slug"></div>
+                    <div class="field"><label for="conn-feeds">Custom RSS / Atom feed URLs</label><input type="text" id="conn-feeds" placeholder="https://example.com/jobs.rss"></div>
+                  </div>
+                </fieldset>
+
+                <div class="settings-actions">
+                  <button type="submit" class="btn btn-primary" id="btn-save-boards">Save boards &amp; slugs</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- IMPORT JOB URL DIALOG -->
+  <dialog id="import-dialog" closedby="any" aria-labelledby="import-dialog-title">
+    <div class="dialog-shell compact-dialog">
+      <header class="dialog-header">
+        <h1 id="import-dialog-title">Import Any Job URL</h1>
+        <button type="button" class="btn btn-ghost" id="btn-close-import">Close</button>
+      </header>
+      <form id="import-url-form" class="dialog-body" novalidate>
+        <div class="field">
+          <label for="import-url-input">Job Posting URL (Greenhouse, Lever, Ashby, LinkedIn, Career Page)</label>
+          <input type="url" id="import-url-input" placeholder="https://boards.greenhouse.io/company/jobs/12345" autocorrect="off" autocapitalize="none" spellcheck="false" required autofocus>
+        </div>
+        <div class="checkbox-row">
+          <input type="checkbox" id="import-and-prepare" checked>
+          <label for="import-and-prepare">Immediately tailor LaTeX resume &amp; pre-fill form into Approval Queue</label>
+        </div>
+        <footer class="dialog-footer inline-footer">
+          <button type="submit" class="btn btn-primary" id="btn-import-submit">Import Job</button>
+        </footer>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- COMMAND PALETTE DIALOG (Ctrl+K) -->
+  <dialog id="cmd-dialog" closedby="any" aria-labelledby="cmd-dialog-title">
+    <div class="dialog-shell compact-dialog">
+      <header class="dialog-header">
+        <h1 id="cmd-dialog-title">Quick Commands</h1>
+        <button type="button" class="btn btn-ghost" id="btn-close-cmd">Esc</button>
+      </header>
+      <div class="dialog-body cmd-list" id="cmd-list">
+        <button type="button" class="cmd-item" data-cmd="run-autopilot">Run Auto-Pilot Search &amp; Pre-Fill Now</button>
+        <button type="button" class="cmd-item" data-cmd="import-url">Import Specific Job URL</button>
+        <button type="button" class="cmd-item" data-cmd="go-approval">Go to Approval Queue</button>
+        <button type="button" class="cmd-item" data-cmd="go-pipeline">Go to Pipeline &amp; Kanban Tracker</button>
+        <button type="button" class="cmd-item" data-cmd="go-discover">Go to Job Discovery</button>
+        <button type="button" class="cmd-item" data-cmd="go-sources">Go to Platforms &amp; Monitor</button>
+        <button type="button" class="cmd-item" data-cmd="go-latex">Go to LaTeX Studio</button>
+        <button type="button" class="cmd-item" data-cmd="go-connections">Go to Credentials &amp; Setup</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- APPLICATION REVIEW & APPROVAL MODAL -->
+  <dialog id="review-dialog" closedby="any" aria-labelledby="review-dialog-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <div>
+          <h1 id="review-dialog-title">Review Pre-Filled Application</h1>
+          <p class="muted small" id="review-dialog-subtitle"></p>
+        </div>
+        <div class="inline-actions">
+          <button type="button" class="btn btn-secondary" id="btn-dialog-retailor">Re-Tailor Everything</button>
+          <button type="button" class="btn btn-secondary" id="btn-close-dialog" autofocus>Close</button>
+        </div>
+      </header>
+
+      <div class="dialog-body">
+        <div id="review-personalization-box" class="personalization-box"></div>
+        <div class="review-columns">
+          <section class="review-col">
+            <h2>1. Pre-Filled Form Fields</h2>
+            <div id="review-fields-list" class="review-fields-list"></div>
+
+            <h2>2. Tailored Cover Letter &amp; Outreach</h2>
+            <div class="field">
+              <label for="review-cover-letter">Cover Letter</label>
+              <textarea id="review-cover-letter" rows="7"></textarea>
+            </div>
+            <div class="field">
+              <div class="bookmarklet-head">
+                <label for="review-recruiter-note">Recruiter Intro / Cold-DM Note</label>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-recruiter-note">Copy Note</button>
+              </div>
+              <textarea id="review-recruiter-note" rows="3"></textarea>
+            </div>
+
+            <div class="bookmarklet-box">
+              <div class="bookmarklet-head">
+                <strong>Universal AutoFill Bookmarklet</strong>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-bookmarklet">Copy Bookmarklet</button>
+              </div>
+              <p class="muted small">Drag <a id="bookmarklet-link" href="#">AutoJobApply Fill</a> to your bookmarks bar to autofill any external website form in one click.</p>
+            </div>
+          </section>
+
+          <section class="review-col">
+            <h2>3. Pre-Submission Snapshot &amp; Tailored LaTeX</h2>
+            <div id="review-screenshot-wrap" class="screenshot-wrap" hidden>
+              <img id="review-screenshot-img" src="" alt="Pre-filled application form screenshot before submission">
+            </div>
+
+            <div class="inline-actions wrap-actions">
+              <a id="review-download-tex" href="#" class="btn btn-secondary">Download .tex</a>
+              <a id="review-download-pdf" href="#" class="btn btn-secondary" hidden>Download PDF</a>
+              <a id="review-print-resume" href="#" target="_blank" rel="noopener" class="btn btn-secondary">Print / PDF</a>
+              <a id="review-open-job" href="#" target="_blank" rel="noopener" class="btn btn-secondary">Open Job Link</a>
+            </div>
+
+            <div class="tablist mini-tabs" role="tablist" aria-label="LaTeX inspection views">
+              <button type="button" role="tab" id="rtab-tex" aria-selected="true" tabindex="0" data-rpanel="rpanel-tex">Tailored .tex</button>
+              <button type="button" role="tab" id="rtab-diff" aria-selected="false" tabindex="-1" data-rpanel="rpanel-diff">Changes Diff</button>
+              <button type="button" role="tab" id="rtab-log" aria-selected="false" tabindex="-1" data-rpanel="rpanel-log">Automation Log</button>
+            </div>
+
+            <div role="tabpanel" id="rpanel-tex" aria-labelledby="rtab-tex" tabindex="0">
+              <div class="mini-panel-inner">
+                <label for="review-tailored-tex" class="visually-hidden">Tailored LaTeX Source</label>
+                <textarea id="review-tailored-tex" rows="12" class="mono-area" spellcheck="false"></textarea>
+              </div>
+            </div>
+            <div role="tabpanel" id="rpanel-diff" aria-labelledby="rtab-diff" hidden="until-found">
+              <div class="mini-panel-inner">
+                <pre id="review-diff-box" class="log-box"></pre>
+              </div>
+            </div>
+            <div role="tabpanel" id="rpanel-log" aria-labelledby="rtab-log" hidden="until-found">
+              <div class="mini-panel-inner">
+                <pre id="review-log-box" class="log-box"></pre>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <footer class="dialog-footer">
+        <button type="button" class="btn btn-danger-outline" id="btn-dialog-reject">Skip / Reject</button>
+        <div class="inline-actions">
+          <button type="button" class="btn btn-secondary" id="btn-dialog-save">Save Edits</button>
+          <button type="button" class="btn btn-secondary" id="btn-dialog-mark-submitted">Mark Submitted</button>
+          <button type="button" class="btn btn-success" id="btn-dialog-approve">Yes — Approve &amp; Submit</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <div role="region" aria-label="Notifications" class="toast-region" id="toast-region"></div>
+  <div id="live-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

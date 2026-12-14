@@ -1,0 +1,15 @@
+# Core web framework & ASGI server
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.0.0
+python-multipart>=0.0.9
+
+# HTML/ATS job page & form parsing
+lxml>=5.0.0
+
+# OS-level credential encryption (Windows DPAPI via win32crypt)
+pywin32>=306; sys_platform == "win32"
+
+# Optional: real Chromium form pre-filling, screenshots, authenticated sessions, and auto-submit
+# Install with: pip install playwright && playwright install chromium
+# playwright>=1.48.0
