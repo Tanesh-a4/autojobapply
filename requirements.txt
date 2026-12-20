@@ -7,6 +7,12 @@ python-multipart>=0.0.9
 # HTML/ATS job page & form parsing
 lxml>=5.0.0
 
+# Authenticated encryption when AJA_SECRET_KEY is configured (cloud/Linux)
+cryptography>=42.0.0
+
+# Optional persistent dataset sync for free cloud Spaces (e.g., Hugging Face Spaces)
+huggingface_hub>=0.24.0
+
 # OS-level credential encryption (Windows DPAPI via win32crypt)
 pywin32>=306; sys_platform == "win32"
 

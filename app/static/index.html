@@ -375,7 +375,8 @@
                 <input type="file" id="tex-file-upload" accept=".tex,.txt" class="visually-hidden">
               </label>
               <button type="button" class="btn btn-secondary" id="btn-load-sample">Load Template</button>
-              <a href="/api/resume/print" target="_blank" rel="noopener" class="btn btn-secondary">Print / PDF View</a>
+              <a href="/api/resume/pdf" target="_blank" rel="noopener" class="btn btn-secondary" id="btn-open-pdf" hidden>Open PDF</a>
+              <a href="/api/resume/print" target="_blank" rel="noopener" class="btn btn-secondary" id="btn-print-view">Print / PDF View</a>
             </div>
           </div>
 
@@ -993,6 +994,6 @@
   <div role="region" aria-label="Notifications" class="toast-region" id="toast-region"></div>
   <div id="live-announcer" class="visually-hidden" aria-live="polite"></div>
 
-  <script src="/static/app.js" type="module"></script>
+  <script src="/static/app.js?v=2" type="module"></script>
 </body>
 </html>

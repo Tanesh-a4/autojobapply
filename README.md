@@ -1,3 +1,12 @@
+---
+title: AutoJobApply
+emoji: 🚀
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+---
+
 # AutoJobApply
 
 Multi-user, LaTeX-first job discovery, AI personalization, monitored multi-platform ingestion, and human-in-the-loop approval dashboard built with FastAPI, SQLite, and vanilla ES modules.
@@ -91,6 +100,10 @@ By default, the server listens on `http://127.0.0.1:8000`. Open that URL in your
 | --- | --- | --- |
 | `PORT` | `8000` | Port for Uvicorn to listen on. |
 | `HOST` | `127.0.0.1` (or `0.0.0.0` when `PORT` is set) | Host interface to bind to. |
+| `DATA_DIR` | `./data` | Directory for SQLite DB, generated resumes, screenshots, and browser profiles. |
+| `AJA_SECRET_KEY` | *(unset)* | Passphrase enabling Fernet AES-HMAC encryption for stored API keys and credentials on Linux/cloud. |
+| `HF_TOKEN` | *(unset)* | Optional Hugging Face write token (`hf_...`) for free persistent dataset backup on HF Spaces. |
+| `HF_DATASET_REPO` | *(unset)* | Optional private HF Dataset ID (e.g., `username/jobapply-data`) to sync SQLite & artifacts across Space restarts. |
 
 Example (custom host/port):
 

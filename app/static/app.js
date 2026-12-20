@@ -548,6 +548,13 @@ function renderDashboard(data) {
   $("#dot-pw").className = `dot ${capabilities.playwright?.installed ? "ok" : "warn"}`;
 
   $("#foot-tex").textContent = capabilities.latex_compiler ? "LaTeX: Compiler Ready" : "LaTeX: Print-to-PDF";
+  window.__latexCompilerReady = Boolean(capabilities.latex_compiler);
+  const openPdfBtn = $("#btn-open-pdf");
+  if (openPdfBtn) openPdfBtn.hidden = !window.__latexCompilerReady;
+  const printViewBtn = $("#btn-print-view");
+  if (printViewBtn && window.__latexCompilerReady) {
+    printViewBtn.href = "/api/resume/pdf";
+  }
   $("#dot-tex").className = `dot ${capabilities.latex_compiler ? "ok" : "warn"}`;
 
   $("#vault-backend-name").textContent = capabilities.vault_backend || "Local storage";
@@ -747,6 +754,14 @@ function renderResumeStudio(resume) {
     <div class="chip-row">${(p.skills || []).map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join("")}</div>
     <p class="small muted" style="margin-block-start:0.6rem">Sections: ${(p.sections || []).map((s) => escapeHtml(s.title)).join(" • ")}</p>
   `;
+  const frame = $("#resume-preview-frame");
+  if (frame) {
+    const targetSrc = window.__latexCompilerReady ? "/api/resume/pdf" : "/api/resume/print";
+    if (!frame.dataset.loadedSrc || frame.dataset.loadedSrc !== targetSrc) {
+      frame.dataset.loadedSrc = targetSrc;
+      frame.src = `${targetSrc}?t=${Date.now()}`;
+    }
+  }
 }
 
 function renderAutopilotPanel(autopilot, connections) {
@@ -1193,7 +1208,8 @@ $("#resume-form")?.addEventListener("submit", async (e) => {
     method: "POST",
     body: JSON.stringify({ label: $("#resume-label").value.trim() || "My LaTeX Resume", raw_tex: $("#resume-tex").value }),
   });
-  $("#resume-preview-frame").src = `/api/resume/print?t=${Date.now()}`;
+  const previewUrl = window.__latexCompilerReady ? `/api/resume/pdf?t=${Date.now()}` : `/api/resume/print?t=${Date.now()}`;
+  $("#resume-preview-frame").src = previewUrl;
   showToast("LaTeX resume saved, parsed & jobs re-scored.");
   await refreshAll();
 });
@@ -1205,7 +1221,8 @@ $("#tex-file-upload")?.addEventListener("change", async (e) => {
   fd.append("file", file);
   const res = await fetch("/api/resume/upload", { method: "POST", body: fd });
   if (res.ok) {
-    $("#resume-preview-frame").src = `/api/resume/print?t=${Date.now()}`;
+    const previewUrl = window.__latexCompilerReady ? `/api/resume/pdf?t=${Date.now()}` : `/api/resume/print?t=${Date.now()}`;
+    $("#resume-preview-frame").src = previewUrl;
     showToast(`Uploaded ${file.name}`);
     await refreshAll();
   }

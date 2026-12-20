@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -12,7 +13,7 @@ from typing import Any, Iterator
 from app.services.vault import protect_secret, unprotect_secret
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
 SCREENSHOT_DIR = DATA_DIR / "screenshots"
 GENERATED_DIR = DATA_DIR / "generated"
 BROWSER_PROFILE_DIR = DATA_DIR / "browser_profile"

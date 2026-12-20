@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import difflib
 import html
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+
+LATEX_TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "latex_templates"
 
 SAMPLE_LATEX_RESUME = r"""\documentclass[letterpaper,11pt]{article}
 \usepackage[empty]{fullpage}
@@ -100,29 +103,171 @@ def _strip_latex_comments(tex: str) -> str:
     return "\n".join(lines)
 
 
+def _find_matching_brace(text: str, open_idx: int) -> int:
+    """Return index of the matching unescaped '}' for text[open_idx] == '{', or -1."""
+    if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "{":
+        return -1
+    depth = 0
+    i = open_idx
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _strip_macro_balanced(text: str, names: tuple[str, ...], brace_args: int = 1, optional_bracket: bool = False) -> str:
+    """Remove LaTeX macros and a fixed number of following balanced brace arguments."""
+    pattern = re.compile(r"\\(?:" + "|".join(re.escape(n) for n in names) + r")\*?(?![a-zA-Z])")
+    out: list[str] = []
+    pos = 0
+    while True:
+        m = pattern.search(text, pos)
+        if not m:
+            out.append(text[pos:])
+            break
+        out.append(text[pos : m.start()])
+        i = m.end()
+        if optional_bracket:
+            while i < len(text) and text[i] in " \t":
+                i += 1
+            if i < len(text) and text[i] == "[":
+                end_b = text.find("]", i + 1)
+                if end_b != -1:
+                    i = end_b + 1
+        for _ in range(brace_args):
+            while i < len(text) and text[i] in " \t":
+                i += 1
+            if i < len(text) and text[i] == "{":
+                end_c = _find_matching_brace(text, i)
+                if end_c != -1:
+                    i = end_c + 1
+                else:
+                    break
+            else:
+                break
+        out.append(" ")
+        pos = i
+    return "".join(out)
+
+
+def _unwrap_href_balanced(text: str) -> str:
+    """Replace \\href{url}{label} with label, handling nested braces inside label."""
+    pattern = re.compile(r"\\href(?![a-zA-Z])")
+    out: list[str] = []
+    pos = 0
+    while True:
+        m = pattern.search(text, pos)
+        if not m:
+            out.append(text[pos:])
+            break
+        out.append(text[pos : m.start()])
+        i = m.end()
+        while i < len(text) and text[i] in " \t":
+            i += 1
+        if i < len(text) and text[i] == "{":
+            url_end = _find_matching_brace(text, i)
+            if url_end != -1:
+                j = url_end + 1
+                while j < len(text) and text[j] in " \t":
+                    j += 1
+                if j < len(text) and text[j] == "{":
+                    lbl_end = _find_matching_brace(text, j)
+                    if lbl_end != -1:
+                        out.append(text[j + 1 : lbl_end])
+                        pos = lbl_end + 1
+                        continue
+        out.append(m.group(0))
+        pos = m.end()
+    return "".join(out)
+
+
 def _clean_latex_text(text: str) -> str:
     if not text:
         return ""
     s = text
+    # Strip macro definitions with balanced arguments (e.g. \newcommand{\tab}[1]{...})
+    s = _strip_macro_balanced(s, ("newcommand", "renewcommand", "providecommand"), brace_args=1, optional_bracket=True)
+    # After stripping \newcommand{\name}, remove any trailing [n]{body} on the same line
+    s = re.sub(r"(?m)^\s*\[\d+\]\s*\{[^\n]*\}\s*$", " ", s)
+    # Strip tabular column specification right after \begin{tabular}(*)[pos]{spec}
+    tab_pat = re.compile(r"\\begin\{tabular\*?\}(?:\[[^\]]*\])?\s*\{")
+    while True:
+        m = tab_pat.search(s)
+        if not m:
+            break
+        end_c = _find_matching_brace(s, m.end() - 1)
+        if end_c == -1:
+            break
+        s = s[: m.start()] + " " + s[end_c + 1 :]
+    # Strip two-argument preamble/layout macros (e.g. \setlength{\itemsep}{-4pt})
+    s = _strip_macro_balanced(
+        s,
+        ("setlength", "addtolength"),
+        brace_args=2,
+        optional_bracket=True,
+    )
     # Strip structural LaTeX environment/preamble directives including their arguments
+    s = _strip_macro_balanced(
+        s,
+        (
+            "documentclass",
+            "usepackage",
+            "pagestyle",
+            "thispagestyle",
+            "geometry",
+            "hypersetup",
+            "titleformat",
+            "raisebox",
+            "phantom",
+            "hphantom",
+            "vphantom",
+            "vspace",
+            "hspace",
+            "vskip",
+            "hskip",
+            "color",
+        ),
+        brace_args=1,
+        optional_bracket=True,
+    )
+    # Strip \begin{env} / \end{env} (including \begin{rSection}{title} which is handled separately)
     s = re.sub(r"\\(?:begin|end)\{[^}]*\}(?:\[[^\]]*\])?", " ", s)
-    s = re.sub(r"\\(?:documentclass|usepackage|pagestyle|thispagestyle|geometry|hypersetup|setlength|addtolength|renewcommand|newcommand|titleformat)\*?(?:\[[^\]]*\])?(?:\{[^}]*\})*", " ", s)
-    # Convert \href{url}{label} -> label
-    s = re.sub(r"\\href\{([^}]*)\}\{([^}]*)\}", r"\2", s)
+    # Convert \href{url}{label} -> label (supports nested braces)
+    s = _unwrap_href_balanced(s)
     s = re.sub(r"\\url\{([^}]*)\}", r"\1", s)
-    # Remove common formatting commands while keeping inner text (run twice for nesting)
-    for _ in range(3):
-        for cmd in ("textbf", "textit", "emph", "textsc", "scshape", "underline", "small", "footnotesize", "large", "Large", "LARGE", "huge", "Huge", "textrm", "texttt", "textsf"):
+    # Remove common formatting commands while keeping inner text (run several times for nesting)
+    for _ in range(4):
+        for cmd in (
+            "textbf", "textit", "emph", "textsc", "scshape", "underline",
+            "small", "footnotesize", "large", "Large", "LARGE", "huge", "Huge",
+            "textrm", "texttt", "textsf",
+        ):
             s = re.sub(rf"\\{cmd}\{{([^{{}}]*)\}}", r"\1", s)
-        s = re.sub(r"\\color\{[^}]*\}", "", s)
-    s = s.replace(r"\&", "&").replace(r"\%", "%").replace(r"\$", "$").replace(r"\_", "_").replace(r"\#", "#")
+    # Protect escaped ampersands before removing tabular column separators
+    s = s.replace(r"\&", "\x00AMP\x00")
+    s = s.replace(r"\%", "%").replace(r"\$", "$").replace(r"\_", "_").replace(r"\#", "#")
     s = s.replace("$|$", " | ").replace("--", "–")
-    s = re.sub(r"\\(?:vspace|hspace|vskip|hskip)\*?\{[^}]*\}", " ", s)
+    s = s.replace("&", " ")
+    s = s.replace("\x00AMP\x00", "&")
+    # Remove LaTeX escaped spaces and non-breaking spaces
+    s = s.replace("~", " ")
     s = re.sub(r"\\hfill", " — ", s)
     s = re.sub(r"\\\\(?:\[[^\]]*\])?", "\n", s)
+    s = s.replace(r"\ ", " ")
     s = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", s)
     s = s.replace("{", "").replace("}", "")
+    s = re.sub(r"[ \t]+:", ":", s)
     s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"(?m)^\s*:\s*", "", s)
     s = re.sub(r"\n\s*\n+", "\n", s)
     return s.strip()
 
@@ -151,17 +296,20 @@ def parse_latex_resume(raw_tex: str) -> dict[str, Any]:
     # Extract href URLs before stripping
     hrefs = re.findall(r"\\href\{([^}]+)\}\{([^}]*)\}", no_comments)
     email = ""
+    phone = ""
     linkedin = ""
     github = ""
     portfolio = ""
 
     for url, _label in hrefs:
         u = url.strip()
-        if u.startswith("mailto:"):
+        if u.startswith("mailto:") and not email:
             email = u.replace("mailto:", "").strip()
-        elif "linkedin.com" in u.lower():
+        elif u.startswith("tel:") and not phone:
+            phone = u.replace("tel:", "").strip()
+        elif "linkedin.com" in u.lower() and not linkedin:
             linkedin = u
-        elif "github.com" in u.lower():
+        elif "github.com" in u.lower() and not github:
             github = u
         elif u.startswith("http") and not portfolio:
             portfolio = u
@@ -183,20 +331,44 @@ def parse_latex_resume(raw_tex: str) -> dict[str, Any]:
         if m:
             github = m.group(0) if m.group(0).startswith("http") else "https://" + m.group(0)
 
-    phone = ""
-    m_phone = re.search(r"(\+?\d[\d\s().-]{8,}\d)", plain_all)
-    if m_phone:
-        phone = m_phone.group(1).strip()
+    if not phone:
+        m_phone = re.search(r"(\+?\d[\d\s().-]{8,}\d)", plain_all)
+        if m_phone:
+            phone = m_phone.group(1).strip()
 
     # Extract document body
     body_match = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", no_comments, re.S)
     body = body_match.group(1) if body_match else no_comments
 
-    # Split into header + sections
-    section_pattern = re.compile(r"\\section\*?\{([^}]+)\}")
-    matches = list(section_pattern.finditer(body))
+    # Find sections: support both \section{...} and \begin{rSection}{...}...\end{rSection}
+    section_spans: list[tuple[int, int, int, str]] = []  # (start_of_header, start_of_content, end_of_content, title)
 
-    header_raw = body[: matches[0].start()] if matches else body[:600]
+    rsec_pat = re.compile(r"\\begin\{rSection\}\s*\{")
+    for m in rsec_pat.finditer(body):
+        brace_open = m.end() - 1
+        brace_close = _find_matching_brace(body, brace_open)
+        if brace_close == -1:
+            continue
+        raw_title = body[brace_open + 1 : brace_close]
+        content_start = brace_close + 1
+        end_m = re.search(r"\\end\{rSection\}", body[content_start:])
+        content_end = content_start + end_m.start() if end_m else len(body)
+        section_spans.append((m.start(), content_start, content_end, _clean_latex_text(raw_title)))
+
+    if not section_spans:
+        sec_pat = re.compile(r"\\section\*?\s*\{")
+        raw_hits: list[tuple[int, int, str]] = []
+        for m in sec_pat.finditer(body):
+            brace_open = m.end() - 1
+            brace_close = _find_matching_brace(body, brace_open)
+            if brace_close == -1:
+                continue
+            raw_hits.append((m.start(), brace_close + 1, _clean_latex_text(body[brace_open + 1 : brace_close])))
+        for idx, (s_start, c_start, s_title) in enumerate(raw_hits):
+            c_end = raw_hits[idx + 1][0] if idx + 1 < len(raw_hits) else len(body)
+            section_spans.append((s_start, c_start, c_end, s_title))
+
+    header_raw = body[: section_spans[0][0]] if section_spans else body[:600]
     header_clean = _clean_latex_text(header_raw)
     header_lines = [ln.strip() for ln in header_clean.splitlines() if ln.strip()]
 
@@ -218,11 +390,8 @@ def parse_latex_resume(raw_tex: str) -> dict[str, Any]:
             break
 
     sections: list[dict[str, Any]] = []
-    for idx, match in enumerate(matches):
-        sec_title = _clean_latex_text(match.group(1))
-        start = match.end()
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(body)
-        sec_raw = body[start:end]
+    for _s_start, content_start, content_end, sec_title in section_spans:
+        sec_raw = body[content_start:content_end]
 
         # Extract items / resumeItems / subheadings cleanly
         items: list[str] = []
@@ -403,12 +572,29 @@ def detect_latex_compiler(preference: str = "auto", custom_path: str = "") -> st
     if preference == "custom" and custom_path and Path(custom_path).exists():
         return custom_path
     candidates = ["pdflatex", "xelatex", "tectonic", "lualatex"]
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    extra_paths: dict[str, list[Path]] = {
+        "tectonic": [
+            Path(local_app_data) / "Programs" / "tectonic" / "tectonic.exe" if local_app_data else Path(),
+            LATEX_TEMPLATES_DIR.parent.parent / "tools" / "tectonic" / "tectonic.exe",
+        ],
+    }
+
+    def _find(cand: str) -> str | None:
+        found = shutil.which(cand)
+        if found:
+            return found
+        for p in extra_paths.get(cand, []):
+            if str(p) and p.is_file():
+                return str(p)
+        return None
+
     if preference in candidates:
-        found = shutil.which(preference)
+        found = _find(preference)
         if found:
             return found
     for cand in candidates:
-        found = shutil.which(cand)
+        found = _find(cand)
         if found:
             return found
     return None
@@ -439,6 +625,9 @@ def compile_latex_to_pdf(
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
+        if LATEX_TEMPLATES_DIR.is_dir():
+            for cls_file in LATEX_TEMPLATES_DIR.glob("*.cls"):
+                shutil.copy2(cls_file, tmp_dir / cls_file.name)
         tmp_tex = tmp_dir / f"{safe_stem}.tex"
         tmp_tex.write_text(tex_content, encoding="utf-8")
         compiler_name = Path(compiler).stem.lower()
@@ -448,7 +637,8 @@ def compile_latex_to_pdf(
             cmd = [compiler, "-interaction=nonstopmode", "-halt-on-error", f"-output-directory={tmp_dir}", str(tmp_tex)]
 
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            timeout_s = 120 if "tectonic" in compiler_name else 45
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
             tmp_pdf = tmp_dir / f"{safe_stem}.pdf"
             if proc.returncode == 0 and tmp_pdf.exists():
                 dest_pdf = output_dir / f"{safe_stem}.pdf"
@@ -477,28 +667,147 @@ def compile_latex_to_pdf(
             }
 
 
+def _render_section_body_html(title: str, lines: list[str]) -> str:
+    """Format section lines to closely mirror resume.cls typography and layout."""
+    title_l = title.lower()
+    is_skills = any(k in title_l for k in ("skill", "technolog", "competenc"))
+    out: list[str] = []
+
+    if is_skills:
+        rows: list[str] = []
+        for raw_ln in lines:
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if ":" in ln:
+                label, val = ln.split(":", 1)
+                rows.append(
+                    f'<tr><td class="skill-key">{html.escape(label.strip())}</td>'
+                    f'<td class="skill-val">: {html.escape(val.strip())}</td></tr>'
+                )
+            else:
+                rows.append(
+                    f'<tr><td class="skill-key"></td>'
+                    f'<td class="skill-val skill-cont">{html.escape(ln)}</td></tr>'
+                )
+        return f'<table class="skills-table">{"".join(rows)}</table>' if rows else ""
+
+    bullets: list[str] = []
+    pending_title: str | None = None
+
+    def _flush_pending_title(right: str = "") -> None:
+        nonlocal pending_title
+        if pending_title is not None:
+            left_html = html.escape(pending_title)
+            if right:
+                out.append(
+                    f'<div class="entry-row">'
+                    f'<span class="entry-left">{left_html}</span>'
+                    f'<span class="entry-right">{html.escape(right)}</span>'
+                    f'</div>'
+                )
+            else:
+                out.append(f'<div class="entry-sub">{left_html}</div>')
+            pending_title = None
+
+    def _flush_bullets() -> None:
+        _flush_pending_title()
+        if bullets:
+            items = "".join(f"<li>{html.escape(b)}</li>" for b in bullets)
+            out.append(f'<ul class="resume-bullets">{items}</ul>')
+            bullets.clear()
+
+    is_certs = any(k in title_l for k in ("certif", "award", "honor", "achievement"))
+
+    for raw_ln in lines:
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        if " — " in ln:
+            _flush_bullets()
+            left, right = ln.split(" — ", 1)
+            out.append(
+                f'<div class="entry-row">'
+                f'<span class="entry-left">{html.escape(left.strip())}</span>'
+                f'<span class="entry-right">{html.escape(right.strip())}</span>'
+                f'</div>'
+            )
+        elif ln.startswith("— "):
+            right_txt = ln[2:].strip()
+            if pending_title is not None:
+                _flush_pending_title(right_txt)
+            else:
+                _flush_bullets()
+                out.append(
+                    f'<div class="entry-row">'
+                    f'<span class="entry-left"></span>'
+                    f'<span class="entry-right">{html.escape(right_txt)}</span>'
+                    f'</div>'
+                )
+        elif is_certs:
+            _flush_pending_title()
+            bullets.append(ln)
+        elif len(ln) <= 72 and not ln.endswith(".") and not bullets and (not out or out[-1].startswith('<div class="entry-row">')):
+            _flush_pending_title()
+            pending_title = ln
+        elif len(ln) <= 72 and not ln.endswith(".") and bullets:
+            # Flush previous item's bullets before starting a new entry title
+            _flush_bullets()
+            pending_title = ln
+        else:
+            _flush_pending_title()
+            bullets.append(ln)
+
+    _flush_bullets()
+    return "\n".join(out)
+
+
 def render_resume_html(parsed: dict[str, Any], job_title: str = "", company: str = "") -> str:
-    """Render parsed LaTeX resume as a clean, ATS-friendly printable HTML document."""
+    """Render parsed LaTeX resume as a clean, ATS-friendly printable HTML document styled like resume.cls."""
     name = html.escape(parsed.get("full_name") or "Candidate Resume")
-    contacts = [
-        parsed.get("location") or "",
-        parsed.get("email") or "",
-        parsed.get("phone") or "",
-        parsed.get("linkedin_url") or "",
-        parsed.get("github_url") or "",
-        parsed.get("portfolio_url") or "",
-    ]
-    contact_line = " &middot; ".join(html.escape(c) for c in contacts if c)
+    location = (parsed.get("location") or "").strip()
+    email = (parsed.get("email") or "").strip()
+    phone = (parsed.get("phone") or "").strip()
+    linkedin = (parsed.get("linkedin_url") or "").strip()
+    github = (parsed.get("github_url") or "").strip()
+    portfolio = (parsed.get("portfolio_url") or "").strip()
+
+    svg_icon = lambda path_d: (
+        f'<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">'
+        f'<path fill="currentColor" d="{path_d}"/></svg>'
+    )
+    ic_loc = svg_icon("M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z")
+    ic_phone = svg_icon("M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.24c1.12.37 2.33.57 3.6.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.27.2 2.48.57 3.6a1 1 0 0 1-.25 1l-2.22 2.2z")
+    ic_mail = svg_icon("M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z")
+    ic_in = svg_icon("M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14zM8.3 18v-7H5.7v7h2.6zM7 9.9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM18.3 18v-3.9c0-2.1-1.1-3.1-2.6-3.1-1.2 0-1.7.7-2 1.1V11H11v7h2.6v-3.5c0-.9.2-1.8 1.3-1.8s1.1 1 1.1 1.9V18h2.3z")
+    ic_gh = svg_icon("M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.8c.85 0 1.71.11 2.51.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z")
+    ic_port = svg_icon("M20 7h-4V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm-10-2h4v2h-4V5z")
+
+    contact_parts: list[str] = []
+    if phone:
+        tel_href = html.escape("tel:" + re.sub(r"[^\d+]", "", phone))
+        contact_parts.append(f'<a href="{tel_href}">{ic_phone}{html.escape(phone)}</a>')
+    if email:
+        contact_parts.append(f'<a href="mailto:{html.escape(email)}">{ic_mail}{html.escape(email)}</a>')
+    if linkedin:
+        contact_parts.append(f'<a href="{html.escape(linkedin)}" target="_blank" rel="noopener">{ic_in}LinkedIn</a>')
+    if github:
+        contact_parts.append(f'<a href="{html.escape(github)}" target="_blank" rel="noopener">{ic_gh}GitHub</a>')
+    if portfolio:
+        contact_parts.append(f'<a href="{html.escape(portfolio)}" target="_blank" rel="noopener">{ic_port}Portfolio</a>')
+
+    loc_html = f'<div class="location">{ic_loc}{html.escape(location)}</div>' if location else ""
+    contact_line = " &nbsp;&nbsp; ".join(contact_parts)
 
     sections_html = []
     for sec in parsed.get("sections", []):
-        title = html.escape(sec.get("title", ""))
-        lines_html = "".join(f"<li>{html.escape(ln)}</li>" for ln in sec.get("lines", []) if ln.strip())
+        title = sec.get("title", "")
+        body_html = _render_section_body_html(title, sec.get("lines", []))
         sections_html.append(
             f"""
             <section class="resume-section">
-              <h2>{title}</h2>
-              <ul>{lines_html}</ul>
+              <h2>{html.escape(title)}</h2>
+              {body_html}
             </section>
             """
         )
@@ -513,41 +822,135 @@ def render_resume_html(parsed: dict[str, Any], job_title: str = "", company: str
   <meta charset="utf-8">
   <title>{name} — Resume</title>
   <style>
-    @page {{ size: letter; margin: 0.55in; }}
+    @page {{ size: letter; margin: 0.35in 0.4in; }}
+    * {{ box-sizing: border-box; }}
     body {{
-      font-family: "Georgia", "Times New Roman", serif;
+      font-family: "Times New Roman", "Georgia", serif;
       color: #111827;
+      background: #f3f4f6;
+      margin: 0;
+      padding: 20px;
+      line-height: 1.32;
+      font-size: 13px;
+    }}
+    .page {{
       background: #ffffff;
       max-width: 820px;
       margin: 0 auto;
-      padding: 28px 32px;
-      line-height: 1.45;
-      font-size: 14px;
+      padding: 28px 34px;
+      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.08);
     }}
-    header {{ text-align: center; border-bottom: 1.5px solid #111827; padding-bottom: 10px; margin-bottom: 14px; }}
-    h1 {{ margin: 0 0 6px; font-size: 24px; letter-spacing: 0.03em; text-transform: uppercase; }}
-    .contacts {{ font-size: 12.5px; color: #374151; }}
-    .tailored-note {{ font-family: system-ui, sans-serif; font-size: 11px; color: #4b5563; margin-top: 6px; }}
-    .resume-section {{ margin-bottom: 14px; }}
+    header {{
+      text-align: center;
+      margin-bottom: 10px;
+    }}
+    h1 {{
+      margin: 0 0 3px;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }}
+    .location {{
+      font-size: 12px;
+      color: #1f2937;
+      margin-bottom: 3px;
+    }}
+    .contacts {{
+      font-size: 11.5px;
+      color: #1f2937;
+    }}
+    .contacts a {{
+      color: #1d4ed8;
+      text-decoration: underline;
+    }}
+    .ic {{
+      width: 11px;
+      height: 11px;
+      vertical-align: -1.5px;
+      margin-right: 3px;
+      color: #1d4ed8;
+    }}
+    .location .ic {{
+      color: #111827;
+    }}
+    .tailored-note {{
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 11px;
+      color: #4b5563;
+      margin: 6px 0 0;
+    }}
+    .resume-section {{
+      margin-top: 10px;
+    }}
     .resume-section h2 {{
       font-size: 13px;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      border-bottom: 1px solid #9ca3af;
-      margin: 0 0 6px;
+      letter-spacing: 0.04em;
+      border-bottom: 1.25px solid #111827;
+      margin: 0 0 5px;
       padding-bottom: 2px;
     }}
-    ul {{ margin: 0; padding-left: 18px; }}
-    li {{ margin-bottom: 3px; }}
+    .entry-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-top: 4px;
+    }}
+    .entry-left {{
+      font-weight: 700;
+    }}
+    .entry-right {{
+      font-style: italic;
+      text-align: right;
+      white-space: nowrap;
+      font-size: 12px;
+      color: #1f2937;
+    }}
+    .entry-sub {{
+      font-style: italic;
+      font-size: 12px;
+      color: #1f2937;
+      margin-bottom: 2px;
+    }}
+    .resume-bullets {{
+      margin: 2px 0 4px;
+      padding-left: 16px;
+    }}
+    .resume-bullets li {{
+      margin-bottom: 2px;
+    }}
+    .skills-table {{
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.2px;
+    }}
+    .skills-table td {{
+      padding: 1px 0;
+      vertical-align: top;
+    }}
+    .skill-key {{
+      font-weight: 700;
+      white-space: nowrap;
+      padding-right: 6px;
+      width: 105px;
+    }}
+    .skill-cont {{
+      padding-left: 10px;
+    }}
     @media print {{
       .no-print {{ display: none; }}
-      body {{ padding: 0; }}
+      body {{ background: #ffffff; padding: 0; }}
+      .page {{ box-shadow: none; padding: 0; max-width: none; }}
     }}
     .print-bar {{
-      font-family: system-ui, sans-serif;
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 820px;
+      margin: 0 auto 12px;
       display: flex;
       justify-content: flex-end;
-      margin-bottom: 12px;
     }}
     .print-btn {{
       padding: 8px 14px;
@@ -564,12 +967,15 @@ def render_resume_html(parsed: dict[str, Any], job_title: str = "", company: str
   <div class="print-bar no-print">
     <button type="button" class="print-btn" onclick="window.print()">Print / Save as PDF</button>
   </div>
-  <header>
-    <h1>{name}</h1>
-    <div class="contacts">{contact_line}</div>
-    {subtitle}
-  </header>
-  {"".join(sections_html)}
+  <div class="page">
+    <header>
+      <h1>{name}</h1>
+      {loc_html}
+      <div class="contacts">{contact_line}</div>
+      {subtitle}
+    </header>
+    {"".join(sections_html)}
+  </div>
 </body>
 </html>"""
 

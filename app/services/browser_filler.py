@@ -3,10 +3,22 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
 from app.db import user_browser_profile_dir
+
+
+def _is_headless_env() -> bool:
+    return sys.platform != "win32" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")
+
+
+def _chromium_launch_args() -> list[str]:
+    if sys.platform != "win32":
+        return ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+    return []
 
 
 def playwright_status(user_id: int = 1) -> dict[str, Any]:
@@ -37,15 +49,18 @@ def _detect_human_gate(page_text: str, page_url: str) -> str | None:
 
 
 async def _open_context(playwright: Any, headless: bool, use_persistent: bool, user_id: int = 1):
+    effective_headless = True if _is_headless_env() else headless
+    launch_args = _chromium_launch_args()
     if use_persistent:
         prof_dir = user_browser_profile_dir(user_id)
         context = await playwright.chromium.launch_persistent_context(
             str(prof_dir),
-            headless=headless,
+            headless=effective_headless,
+            args=launch_args,
             viewport={"width": 1280, "height": 900},
         )
         return None, context
-    browser = await playwright.chromium.launch(headless=headless)
+    browser = await playwright.chromium.launch(headless=effective_headless, args=launch_args)
     context = await browser.new_context(viewport={"width": 1280, "height": 900})
     return browser, context
 
@@ -222,6 +237,11 @@ async def submit_in_browser(
 
 async def launch_login_browser(login_url: str = "https://www.linkedin.com/login", user_id: int = 1) -> dict[str, Any]:
     """Open a visible persistent Chromium session so the user can authenticate once on job portals."""
+    if _is_headless_env():
+        return {
+            "ok": False,
+            "message": "Interactive login browser requires a desktop display and cannot open inside a headless cloud container.",
+        }
     if not playwright_status(user_id)["installed"]:
         return {"ok": False, "message": "Playwright is not installed yet. Install with: pip install playwright && playwright install chromium"}
     try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ from app.db import (
     get_setting,
     init_db,
     save_setting,
+    user_generated_dir,
     user_screenshot_dir,
     utc_now,
 )
@@ -38,9 +40,11 @@ from app.services.autopilot import (
 )
 from app.services.browser_filler import launch_login_browser, playwright_status
 from app.services.form_inspector import build_autofill_bookmarklet
+from app.services.hf_sync import persistence_status, restore_data_from_hf, start_hf_sync_loop, stop_hf_sync_loop
 from app.services.job_discovery import discover_jobs, import_job_from_url, score_job_against_resume
 from app.services.latex_engine import (
     SAMPLE_LATEX_RESUME,
+    compile_latex_to_pdf,
     compute_latex_diff,
     detect_latex_compiler,
     parse_latex_resume,
@@ -169,13 +173,16 @@ def _mask_connections(conn_data: dict[str, Any]) -> dict[str, Any]:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
     ensure_dirs()
+    restore_data_from_hf()
+    init_db()
     start_autopilot_loop()
+    start_hf_sync_loop()
     try:
         yield
     finally:
         await stop_autopilot_loop()
+        await stop_hf_sync_loop()
 
 
 app = FastAPI(title="AutoJobApply", version="2.1.0", lifespan=lifespan)
@@ -197,6 +204,7 @@ def health() -> dict[str, Any]:
         "playwright": playwright_status(),
         "latex_compiler": detect_latex_compiler("auto", ""),
         "vault_backend": vault_backend_name(),
+        "persistence": persistence_status(),
     }
 
 
@@ -438,6 +446,40 @@ def print_active_resume(user: dict[str, Any] = Depends(require_user)) -> HTMLRes
     if not resume:
         raise HTTPException(status_code=404, detail="No active resume found.")
     return HTMLResponse(render_resume_html(resume["parsed"]))
+
+
+@app.get("/api/resume/pdf")
+def pdf_active_resume(user: dict[str, Any] = Depends(require_user)) -> FileResponse:
+    uid = user["id"]
+    resume = get_active_resume(user_id=uid)
+    if not resume or not resume.get("raw_tex"):
+        raise HTTPException(status_code=404, detail="No active resume found.")
+    raw_tex = resume["raw_tex"]
+    tex_hash = hashlib.sha256(raw_tex.encode("utf-8")).hexdigest()[:12]
+    stem = f"master_{tex_hash}"
+    out_dir = user_generated_dir(uid)
+    cached_pdf = out_dir / f"{stem}.pdf"
+    if cached_pdf.is_file():
+        return FileResponse(
+            cached_pdf,
+            media_type="application/pdf",
+            headers={"Content-Disposition": 'inline; filename="resume.pdf"'},
+        )
+    conn_cfg = get_setting("connections", user_id=uid)
+    res = compile_latex_to_pdf(
+        tex_content=raw_tex,
+        output_dir=out_dir,
+        filename_stem=stem,
+        compiler_pref=conn_cfg.get("latex_compiler", "auto"),
+        custom_path=conn_cfg.get("latex_custom_path", ""),
+    )
+    if not res.get("ok") or not res.get("pdf_path"):
+        raise HTTPException(status_code=503, detail=res.get("message") or "LaTeX PDF compilation failed.")
+    return FileResponse(
+        res["pdf_path"],
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="resume.pdf"'},
+    )
 
 
 @app.get("/api/profile")
